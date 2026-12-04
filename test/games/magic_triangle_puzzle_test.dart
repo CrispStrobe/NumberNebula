@@ -208,4 +208,54 @@ void main() {
       }
     });
   });
+
+  group('Wurmloch difficulty (regression: PR #67 left two numbers)', () {
+    test('rounds past the introduction offer real choices', () {
+      for (final (grade, level) in [(1, 3), (2, 1), (3, 1), (3, 5), (4, 8)]) {
+        for (var run = 0; run < 5; run++) {
+          final p = MagicTrianglePuzzle.generate({'grade': grade, 'level': level});
+          expect(p.hiddenIndices.length, greaterThanOrEqualTo(3),
+              reason: 'grade $grade level $level');
+          expect(p.numberPool.length,
+              greaterThanOrEqualTo(p.hiddenIndices.length + 2),
+              reason: 'grade $grade level $level');
+        }
+      }
+    });
+
+    test('every generated round has exactly one filling', () {
+      for (final (grade, level) in [(1, 1), (1, 5), (2, 3), (3, 1), (3, 6)]) {
+        for (var run = 0; run < 8; run++) {
+          final p = MagicTrianglePuzzle.generate({'grade': grade, 'level': level});
+          expect(
+              MagicTrianglePuzzle.countFillings(
+                circlesPerSide: p.circlesPerSide,
+                warpFrequency: p.warpFrequency,
+                hiddenIndices: p.hiddenIndices,
+                visibleValues: p.visibleValues,
+                numberPool: p.numberPool,
+              ),
+              1,
+              reason: "grade $grade level $level: ${p.toJson()}");
+        }
+      }
+    });
+
+    test('two interchangeable blanks on one side are detected', () {
+      // Side 0 of a 4-per-side triangle is 0,1,2,3; blanks 1 and 2 swap.
+      final solution = [1, 2, 9, 7, 3, 5, 4, 6, 8];
+      expect(
+          MagicTrianglePuzzle.countFillings(
+            circlesPerSide: 4,
+            warpFrequency: 19,
+            hiddenIndices: {1, 2},
+            visibleValues: {
+              for (var i = 0; i < 9; i++)
+                if (i != 1 && i != 2) i: solution[i]
+            },
+            numberPool: [2, 9],
+          ),
+          2);
+    });
+  });
 }

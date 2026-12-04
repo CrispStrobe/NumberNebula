@@ -48,9 +48,14 @@ void main() {
           profile.hiddenCount + profile.decoyCount,
           greaterThanOrEqualTo(choices),
         );
-        if (level <= 4) {
+        if (profile.introductory) {
           expect(profile.decoyCount, 0);
           expect(profile.requireDeductionChain, isTrue);
+        } else {
+          // Regression (PR #67): rounds had shrunk to placing two numbers
+          // with no distractors.
+          expect(profile.hiddenCount, greaterThanOrEqualTo(3));
+          expect(profile.decoyCount, greaterThanOrEqualTo(2));
         }
         nodes = profile.circlesPerSide;
         blanks = profile.hiddenCount;
