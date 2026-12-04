@@ -153,63 +153,68 @@ class MagicTrianglePuzzle {
         "[Wormhole] Total circles: $totalCircles, Visible: $visibleCount, Hidden: ${totalCircles - visibleCount}",
       );
     }
-    final allIndices = List.generate(totalCircles, (i) => i)
-      ..shuffle(generatorRandom());
-    var hiddenIndices = allIndices
-        .sublist(0, totalCircles - visibleCount)
-        .toSet();
-    if (guided && profile.requireDeductionChain) {
-      // Keep the first levels solvable by repeated one-blank side subtraction.
-      // Do not introduce a hidden system of simultaneous equations here.
-      for (
-        var attempt = 0;
-        attempt < 32 && !_hasDeductionChain(hiddenIndices, circlesPerSide);
-        attempt++
-      ) {
-        allIndices.shuffle(generatorRandom());
-        hiddenIndices = allIndices.take(profile.hiddenCount).toSet();
+    final allIndices = List.generate(totalCircles, (i) => i);
+    late Set<int> hiddenIndices;
+    late Map<int, int> visibleValues;
+    late List<int> numberPool;
+    // A round must have exactly one filling. Two blanks on the same side
+    // that are not corners can always be swapped, and a distractor can
+    // complete a side by coincidence; either makes the placement arbitrary.
+    for (var layout = 0; ; layout++) {
+      allIndices.shuffle(generatorRandom());
+      hiddenIndices = allIndices
+          .sublist(0, totalCircles - visibleCount)
+          .toSet();
+      if (guided && profile.requireDeductionChain) {
+        // Keep the first levels solvable by repeated one-blank side
+        // subtraction. Do not introduce simultaneous equations here.
+        for (
+          var attempt = 0;
+          attempt < 32 && !_hasDeductionChain(hiddenIndices, circlesPerSide);
+          attempt++
+        ) {
+          allIndices.shuffle(generatorRandom());
+          hiddenIndices = allIndices.take(profile.hiddenCount).toSet();
+        }
       }
-      if (!_hasDeductionChain(hiddenIndices, circlesPerSide)) {
-        // One non-corner node per side always provides an introductory chain.
-        hiddenIndices = {
-          1,
-          circlesPerSide,
-          2 * circlesPerSide - 1,
-        }.take(profile.hiddenCount).toSet();
+
+      visibleValues = <int, int>{};
+      for (int i = 0; i < totalCircles; i++) {
+        if (!hiddenIndices.contains(i)) {
+          visibleValues[i] = solution[i];
+        }
+      }
+      final hiddenNumbers = allNumbers
+          .where((n) => !visibleValues.values.contains(n))
+          .toList();
+
+      final decoyCount = guided
+          ? profile.decoyCount
+          : _calculateDecoyCount(grade, level, hiddenNumbers.length);
+      final decoyNumbers = _generateEnhancedDecoys(
+        grade,
+        level,
+        decoyCount,
+        allNumbers,
+        hiddenNumbers,
+      );
+      numberPool = (hiddenNumbers + decoyNumbers)..shuffle(generatorRandom());
+      final fillings = countFillings(
+        circlesPerSide: circlesPerSide,
+        warpFrequency: warpFrequency,
+        hiddenIndices: hiddenIndices,
+        visibleValues: visibleValues,
+        numberPool: numberPool,
+      );
+      // -1: too large to count; accept rather than loop on big boards.
+      if (fillings == 1 || fillings == -1 || layout >= 63) {
+        if (fillings == 0 || fillings >= 2) {
+          recordAlgorithm('magic_triangles', 'ambiguous-layout');
+        }
+        break;
       }
     }
     traceGenerator("[Wormhole] Hidden indices: $hiddenIndices");
-
-    final visibleValues = <int, int>{};
-    for (int i = 0; i < totalCircles; i++) {
-      if (!hiddenIndices.contains(i)) {
-        visibleValues[i] = solution[i];
-      }
-    }
-    if (kDebugMode) traceGenerator("[Wormhole] Visible values: $visibleValues");
-
-    final hiddenNumbers = allNumbers
-        .where((n) => !visibleValues.values.contains(n))
-        .toList();
-    traceGenerator("[Wormhole] Hidden numbers: $hiddenNumbers");
-
-    final decoyCount = guided
-        ? profile.decoyCount
-        : _calculateDecoyCount(grade, level, hiddenNumbers.length);
-    final decoyNumbers = _generateEnhancedDecoys(
-      grade,
-      level,
-      decoyCount,
-      allNumbers,
-      hiddenNumbers,
-    );
-    final numberPool = (hiddenNumbers + decoyNumbers)
-      ..shuffle(generatorRandom());
-    if (kDebugMode) {
-      traceGenerator(
-        "[Wormhole] Added $decoyCount enhanced decoy resonators: $decoyNumbers",
-      );
-    }
     traceGenerator("[Wormhole] Final number pool for user: $numberPool");
 
     final puzzle = MagicTrianglePuzzle(
@@ -227,6 +232,68 @@ class MagicTrianglePuzzle {
       );
     }
     return puzzle;
+  }
+
+  /// Number of ways to fill [hiddenIndices] with distinct values from
+  /// [numberPool] so every side sums to [warpFrequency], counting to 2.
+  /// Returns -1 when the search exceeds [budget] steps (large boards).
+  static int countFillings({
+    required int circlesPerSide,
+    required int warpFrequency,
+    required Set<int> hiddenIndices,
+    required Map<int, int> visibleValues,
+    required List<int> numberPool,
+    int budget = 200000,
+  }) {
+    final total = circlesPerSide * 3 - 3;
+    final sides = [for (var s = 0; s < 3; s++) _getSideIndices(s, circlesPerSide)];
+    final order = hiddenIndices.toList()..sort();
+    final values = List<int?>.generate(total, (i) => visibleValues[i]);
+    final used = List<bool>.filled(numberPool.length, false);
+    var found = 0;
+    var steps = 0;
+
+    bool sidesHold() {
+      for (final side in sides) {
+        var sum = 0;
+        var complete = true;
+        for (final i in side) {
+          final v = values[i];
+          if (v == null) {
+            complete = false;
+          } else {
+            sum += v;
+          }
+        }
+        if (complete ? sum != warpFrequency : sum >= warpFrequency) {
+          // Pool values are positive, so an open side already at the target
+          // cannot be completed.
+          return false;
+        }
+      }
+      return true;
+    }
+
+    void place(int k) {
+      if (found >= 2 || steps > budget) return;
+      if (k == order.length) {
+        found++;
+        return;
+      }
+      final seen = <int>{};
+      for (var j = 0; j < numberPool.length; j++) {
+        if (used[j] || !seen.add(numberPool[j])) continue;
+        steps++;
+        used[j] = true;
+        values[order[k]] = numberPool[j];
+        if (sidesHold()) place(k + 1);
+        values[order[k]] = null;
+        used[j] = false;
+      }
+    }
+
+    if (sidesHold()) place(0);
+    return steps > budget && found < 2 ? -1 : found;
   }
 
   static bool _hasDeductionChain(Set<int> hidden, int sideSize) {
